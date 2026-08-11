@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ESP32 IoT Control Dashboard</title>
+    <!-- Include Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Include Paho MQTT client library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+    <!-- Include FontAwesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3490dc',
+                        secondary: '#ffed4a',
+                        danger: '#e3342f',
+                        success: '#38c172',
+                        dark: '#343a40',
+                        light: '#f8f9fa'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            transition: background-color 0.3s ease;
+        }
+        body.dark-mode {
+            background-color: #1a202c;
+            color: #e2e8f0;
+        }
+        .card {
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        /* Toggle Switch CSS */
+        .toggle-checkbox:checked {
+            right: 0;
+            border-color: #68D391;
+        }
+        .toggle-checkbox:checked + .toggle-label {
+            background-color: #68D391;
+        }
+        
+        .status-dot {
+            height: 12px;
+            width: 12px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .status-connected { background-color: #48bb78; }
+        .status-disconnected { background-color: #f56565; }
+        .status-connecting { background-color: #ed8936; }
+    </style>
+</head>
+<body class="text-gray-800 antialiased h-screen flex flex-col">
+
+    <!-- Navbar -->
+    <nav class="bg-white shadow-md w-full z-10 p-4 transition-colors duration-300 dark:bg-gray-800">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div class="flex items-center space-x-3">
+                <i class="fa-solid fa-microchip text-primary text-2xl"></i>
+                <span class="font-bold text-xl tracking-tight text-gray-800 dark:text-white">ESP32 Control Hub</span>
+            </div>
+            <div class="flex items-center space-x-4">
+                <div class="flex items-center space-x-2">
+                    <span id="connection-status-dot" class="status-dot status-disconnected"></span>
+                    <span id="connection-status-text" class="text-sm font-medium text-gray-600 dark:text-gray-300">Disconnected</span>
+                </div>
+                <button id="theme-toggle" class="p-2 rounded-full bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 focus:outline-none transition-colors">
+                    <i id="theme-icon" class="fa-solid fa-moon text-gray-700 dark:text-yellow-400"></i>
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="flex-grow p-6 overflow-auto">
+        <div class="max-w-7xl mx-auto space-y-6">
+
+            <!-- Connection Settings Panel -->
+            <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card">
+                <div class="flex justify-between items-center mb-4 cursor-pointer" onclick="toggleSettings()">
+                    <h2 class="text-xl font-semibold text-gray-800 dark:text-white flex items-center">
+                        <i class="fa-solid fa-gear mr-2 text-gray-500"></i> HiveMQ Connection Settings
+                    </h2>
+                    <i id="settings-chevron" class="fa-solid fa-chevron-down text-gray-500 transition-transform"></i>
+                </div>
+                
+                <div id="settings-panel" class="hidden space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Broker (WebSocket URL)</label>
+                            <input type="text" id="broker-url" value="broker.hivemq.com" class="w-full px-3 py-2 border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary">
+                            <p class="text-xs text-gray-500 mt-1">Use 'broker.hivemq.com' for public test broker.</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Port</label>
+                            <input type="number" id="broker-port" value="8000" class="w-full px-3 py-2 border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary">
+                            <p class="text-xs text-gray-500 mt-1">Usually 8000 for WebSockets over HiveMQ public.</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Device ID (Client ID)</label>
+                            <input type="text" id="client-id" class="w-full px-3 py-2 border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Topic Prefix</label>
+                            <input type="text" id="topic-prefix" value="myesp32/home/" class="w-full px-3 py-2 border rounded-md dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                    </div>
+                    <div class="flex space-x-3 mt-4">
+                        <button id="btn-connect" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-md transition duration-300 ease-in-out focus:outline-none flex items-center">
+                            <i class="fa-solid fa-link mr-2"></i> Connect
+                        </button>
+                        <button id="btn-disconnect" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-md transition duration-300 ease-in-out focus:outline-none flex items-center hidden">
+                            <i class="fa-solid fa-unlink mr-2"></i> Disconnect
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Controls Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                
+                <!-- LED Control -->
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card flex flex-col justify-between">
+                    <div>
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-semibold text-gray-700 dark:text-gray-200"><i class="fa-regular fa-lightbulb text-yellow-500 mr-2"></i> Built-in LED</h3>
+                            <span id="led-status-badge" class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-200 text-gray-600">OFF</span>
+                        </div>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">Toggle the built-in LED on the ESP32 board (usually GPIO 2).</p>
+                    </div>
+                    
+                    <div class="flex items-center justify-center mt-4">
+                        <!-- Toggle Switch -->
+                        <div class="relative inline-block w-14 mr-2 align-middle select-none transition duration-200 ease-in">
+                            <input type="checkbox" name="toggle" id="led-toggle" disabled class="toggle-checkbox absolute block w-7 h-7 rounded-full bg-white border-4 appearance-none cursor-pointer transition-transform duration-300 ease-in-out top-0 bottom-0 m-auto"/>
+                            <label for="led-toggle" class="toggle-label block overflow-hidden h-7 rounded-full bg-gray-300 cursor-pointer"></label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Relay Control -->
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card flex flex-col justify-between">
+                    <div>
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-semibold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-power-off text-red-500 mr-2"></i> Main Relay</h3>
+                            <span id="relay-status-badge" class="px-2 py-1 text-xs font-semibold rounded-full bg-gray-200 text-gray-600">OFF</span>
+                        </div>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">Control a high-power device connected to a relay module.</p>
+                    </div>
+                    
+                    <div class="flex items-center justify-center mt-4">
+                        <!-- Toggle Switch -->
+                        <div class="relative inline-block w-14 mr-2 align-middle select-none transition duration-200 ease-in">
+                            <input type="checkbox" name="toggle" id="relay-toggle" disabled class="toggle-checkbox absolute block w-7 h-7 rounded-full bg-white border-4 appearance-none cursor-pointer transition-transform duration-300 ease-in-out top-0 bottom-0 m-auto"/>
+                            <label for="relay-toggle" class="toggle-label block overflow-hidden h-7 rounded-full bg-gray-300 cursor-pointer"></label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Servo Motor Control -->
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card flex flex-col justify-between">
+                    <div>
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-semibold text-gray-700 dark:text-gray-200"><i class="fa-solid fa-rotate text-blue-500 mr-2"></i> Servo Motor</h3>
+                            <span id="servo-angle-display" class="font-mono text-lg font-bold text-blue-600">90&deg;</span>
+                        </div>
+                        <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">Adjust the angle of a connected servo motor (0&deg; - 180&deg;).</p>
+                    </div>
+                    
+                    <div class="mt-4">
+                        <input type="range" id="servo-slider" min="0" max="180" value="90" disabled class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer dark:bg-gray-700">
+                        <div class="flex justify-between text-xs text-gray-500 mt-2">
+                            <span>0&deg;</span>
+                            <span>90&deg;</span>
+                            <span>180&deg;</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sensor Data Panel -->
+            <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card mt-6">
+                <h2 class="text-xl font-semibold text-gray-800 dark:text-white mb-4 border-b pb-2 border-gray-200 dark:border-gray-700">
+                    <i class="fa-solid fa-chart-line mr-2 text-green-500"></i> Sensor Readings
+                </h2>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    
+                    <!-- Temperature -->
+                    <div class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg flex items-center space-x-4 border border-blue-100 dark:border-blue-800">
+                        <div class="p-3 bg-blue-100 dark:bg-blue-800 rounded-full text-blue-600 dark:text-blue-200">
+                            <i class="fa-solid fa-temperature-half fa-lg"></i>
+                        </div>
+                        <div>
+                            <p class="text-sm text-gray-500 dark:text-gray-400 font-medium">Temperature</p>
+                            <div class="flex items-baseline space-x-1">
+                                <span id="temp-value" class="text-2xl font-bold text-gray-800 dark:text-gray-100">--</span>
+                                <span class="text-sm text-gray-500">&deg;C</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Humidity -->
+                    <div class="bg-teal-50 dark:bg-teal-900/20 p-4 rounded-lg flex items-center space-x-4 border border-teal-100 dark:border-teal-800">
+                        <div class="p-3 bg-teal-100 dark:bg-teal-800 rounded-full text-teal-600 dark:text-teal-200">
+                            <i class="fa-solid fa-droplet fa-lg"></i>
+                        </div>
+                        <div>
+                            <p class="text-sm text-gray-500 dark:text-gray-400 font-medium">Humidity</p>
+                            <div class="flex items-baseline space-x-1">
+                                <span id="hum-value" class="text-2xl font-bold text-gray-800 dark:text-gray-100">--</span>
+                                <span class="text-sm text-gray-500">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Uptime -->
+                    <div class="bg-purple-50 dark:bg-purple-900/20 p-4 rounded-lg flex items-center space-x-4 border border-purple-100 dark:border-purple-800">
+                        <div class="p-3 bg-purple-100 dark:bg-purple-800 rounded-full text-purple-600 dark:text-purple-200">
+                            <i class="fa-solid fa-stopwatch fa-lg"></i>
+                        </div>
+                        <div>
+                            <p class="text-sm text-gray-500 dark:text-gray-400 font-medium">Uptime</p>
+                            <span id="uptime-value" class="text-lg font-bold text-gray-800 dark:text-gray-100">--</span>
+                        </div>
+                    </div>
+
+                    <!-- Message Log -->
+                    <div class="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg border border-gray-200 dark:border-gray-700 flex flex-col h-full max-h-32 col-span-1 md:col-span-2 lg:col-span-1">
+                        <p class="text-sm text-gray-500 dark:text-gray-400 font-medium mb-1"><i class="fa-solid fa-terminal mr-1"></i> Log</p>
+                        <div id="message-log" class="overflow-y-auto text-xs font-mono text-gray-600 dark:text-gray-400 flex-grow pr-1">
+                            <div>System initialized...</div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- ESP32 Code Snippet Generator -->
+            <div class="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-6 card mt-6">
+                <div class="flex justify-between items-center mb-4 cursor-pointer" onclick="toggleCode()">
+                    <h2 class="text-xl font-semibold text-gray-800 dark:text-white flex items-center">
+                        <i class="fa-solid fa-code mr-2 text-indigo-500"></i> ESP32 Arduino Code Reference
+                    </h2>
+                    <i id="code-chevron" class="fa-solid fa-chevron-right text-gray-500 transition-transform"></i>
+                </div>
+                
+                <div id="code-panel" class="hidden">
+                    <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">Copy this basic structure to your Arduino IDE to connect the ESP32 to this dashboard. You need the <code>PubSubClient</code> and <code>WiFi</code> libraries.</p>
+                    <div class="relative">
+                        <pre class="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-sm font-mono leading-relaxed"><code id="esp32-code-display">// Generates based on your settings above
+Loading...</code></pre>
+                        <button onclick="copyCode()" class="absolute top-2 right-2 bg-gray-700 hover:bg-gray-600 text-white p-2 rounded shadow transition">
+                            <i class="fa-regular fa-copy"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white dark:bg-gray-800 text-center p-4 border-t border-gray-200 dark:border-gray-700 text-sm text-gray-500 transition-colors duration-300">
+        ESP32 IoT Dashboard &copy; 2024 | Powered by HiveMQ WebSockets
+    </footer>
+
+    <script>
+        // --- State and Variables ---
+        let mqttClient;
+        let isConnected = false;
+        
+        // DOM Elements
+        const themeToggleBtn = document.getElementById('theme-toggle');
+        const themeIcon = document.getElementById('theme-icon');
+        const btnConnect = document.getElementById('btn-connect');
+        const btnDisconnect = document.getElementById('btn-disconnect');
+        const statusDot = document.getElementById('connection-status-dot');
+        const statusText = document.getElementById('connection-status-text');
+        
+        // Control Elements
+        const ledToggle = document.getElementById('led-toggle');
+        const ledStatusBadge = document.getElementById('led-status-badge');
+        const relayToggle = document.getElementById('relay-toggle');
+        const relayStatusBadge = document.getElementById('relay-status-badge');
+        const servoSlider = document.getElementById('servo-slider');
+        const servoAngleDisplay = document.getElementById('servo-angle-display');
+        
+        // Data Elements
+        const tempValue = document.getElementById('temp-value');
+        const humValue = document.getElementById('hum-value');
+        const uptimeValue = document.getElementById('uptime-value');
+        const messageLog = document.getElementById('message-log');
+
+        // --- Initialization ---
+        // Generate a random client ID on load
+        document.getElementById('client-id').value = 'web_client_' + Math.random().toString(16).substr(2, 8);
+        
+        // Update code snippet initially
+        updateCodeSnippet();
+
+        // --- Theme Management ---
+        function toggleTheme() {
+            document.body.classList.toggle('dark-mode');
+            const isDark = document.body.classList.contains('dark-mode');
+            
+            if (isDark) {
+                themeIcon.classList.remove('fa-moon', 'text-gray-700');
+                themeIcon.classList.add('fa-sun', 'text-yellow-400');
+            } else {
+                themeIcon.classList.remove('fa-sun', 'text-yellow-400');
+                themeIcon.classList.add('fa-moon', 'text-gray-700');
+            }
+        }
+        themeToggleBtn.addEventListener('click', toggleTheme);
+
+        // Check system preference
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            toggleTheme(); // Auto-switch to dark if preferred
+        }
+
+        // --- UI Interactions ---
+        function toggleSettings() {
+            const panel = document.getElementById('settings-panel');
+            const chevron = document.getElementById('settings-chevron');
+            panel.classList.toggle('hidden');
+            chevron.style.transform = panel.classList.contains('hidden') ? 'rotate(0deg)' : 'rotate(180deg)';
+        }
+
+        function toggleCode() {
+            const panel = document.getElementById('code-panel');
+            const chevron = document.getElementById('code-chevron');
+            panel.classList.toggle('hidden');
+            chevron.style.transform = panel.classList.contains('hidden') ? 'rotate(0deg)' : 'rotate(90deg)';
+            updateCodeSnippet(); // Update when opened to reflect current settings
+        }
+
+        function logMessage(msg, isError = false) {
+            const time = new Date().toLocaleTimeString();
+            const div = document.createElement('div');
+            div.textContent = `[${time}] ${msg}`;
+            if (isError) div.className = 'text-red-500';
+            messageLog.appendChild(div);
+            messageLog.scrollTop = messageLog.scrollHeight;
+        }
+
+        // --- MQTT Logic using Paho ---
+        
+        function getTopics() {
+            const prefix = document.getElementById('topic-prefix').value;
+            return {
+                cmd_led: prefix + 'cmd/led',
+                cmd_relay: prefix + 'cmd/relay',
+                cmd_servo: prefix + 'cmd/servo',
+                stat_temp: prefix + 'sensor/temperature',
+                stat_hum: prefix + 'sensor/humidity',
+                stat_sys: prefix + 'system/uptime'
+            };
+        }
+
+        function connectMQTT() {
+            const broker = document.getElementById('broker-url').value;
+            const port = parseInt(document.getElementById('broker-port').value);
+            const clientId = document.getElementById('client-id').value;
+
+            updateStatus('connecting');
+            logMessage(`Connecting to ${broker}:${port}...`);
+
+            // Initialize the Paho client
+            mqttClient = new Paho.MQTT.Client(broker, port, clientId);
+
+            // Set callback handlers
+            mqttClient.onConnectionLost = onConnectionLost;
+            mqttClient.onMessageArrived = onMessageArrived;
+
+            // Connect options
+            const options = {
+                timeout: 3,
+                onSuccess: onConnect,
+                onFailure: onFailure,
+                useSSL: broker.includes("wss") || broker.includes("tls") || window.location.protocol === "https:" // Auto use SSL if on HTTPS
+            };
+
+            try {
+                mqttClient.connect(options);
+            } catch (error) {
+                logMessage("Connection Error: " + error.message, true);
+                updateStatus('disconnected');
+            }
+        }
+
+        function disconnectMQTT() {
+            if (mqttClient && isConnected) {
+                mqttClient.disconnect();
+                logMessage("Disconnected by user.");
+                updateStatus('disconnected');
+            }
+        }
+
+        function onConnect() {
+            isConnected = true;
+            updateStatus('connected');
+            logMessage("Connected successfully!");
+
+            // Enable Controls
+            ledToggle.disabled = false;
+            relayToggle.disabled = false;
+            servoSlider.disabled = false;
+
+            // Subscribe to status topics
+            const topics = getTopics();
+            mqttClient.subscribe(topics.stat_temp);
+            mqttClient.subscribe(topics.stat_hum);
+            mqttClient.subscribe(topics.stat_sys);
+            
+            logMessage("Subscribed to sensor topics.");
+        }
+
+        function onFailure(responseObject) {
+            isConnected = false;
+            updateStatus('disconnected');
+            logMessage("Connection failed: " + responseObject.errorMessage, true);
+        }
+
+        function onConnectionLost(responseObject) {
+            isConnected = false;
+            updateStatus('disconnected');
+            if (responseObject.errorCode !== 0) {
+                logMessage("Connection lost: " + responseObject.errorMessage, true);
+            }
+        }
+
+        function onMessageArrived(message) {
+            const topic = message.destinationName;
+            const payload = message.payloadString;
+            const topics = getTopics();
+
+            // logMessage(`${topic}: ${payload}`); // Debug full log
+
+            switch (topic) {
+                case topics.stat_temp:
+                    tempValue.textContent = parseFloat(payload).toFixed(1);
+                    break;
+                case topics.stat_hum:
+                    humValue.textContent = parseFloat(payload).toFixed(1);
+                    break;
+                case topics.stat_sys:
+                    uptimeValue.textContent = formatUptime(parseInt(payload));
+                    break;
+            }
+        }
+
+        function formatUptime(seconds) {
+            if (isNaN(seconds)) return "--";
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = seconds % 60;
+            return `${h}h ${m}m ${s}s`;
+        }
+
+        function publishMessage(topic, payload) {
+            if (isConnected && mqttClient) {
+                const message = new Paho.MQTT.Message(payload.toString());
+                message.destinationName = topic;
+                mqttClient.send(message);
+                logMessage(`Sent > ${topic.split('/').pop()}: ${payload}`);
+            } else {
+                logMessage("Cannot send, not connected.", true);
+            }
+        }
+
+        // Control Event Listeners
+        ledToggle.addEventListener('change', function() {
+            const state = this.checked ? "1" : "0";
+            ledStatusBadge.textContent = this.checked ? "ON" : "OFF";
+            ledStatusBadge.className = `px-2 py-1 text-xs font-semibold rounded-full ${this.checked ? 'bg-green-200 text-green-800' : 'bg-gray-200 text-gray-600'}`;
+            publishMessage(getTopics().cmd_led, state);
+        });
+
+        relayToggle.addEventListener('change', function() {
+            const state = this.checked ? "1" : "0";
+            relayStatusBadge.textContent = this.checked ? "ON" : "OFF";
+            relayStatusBadge.className = `px-2 py-1 text-xs font-semibold rounded-full ${this.checked ? 'bg-red-200 text-red-800' : 'bg-gray-200 text-gray-600'}`;
+            publishMessage(getTopics().cmd_relay, state);
+        });
+
+        servoSlider.addEventListener('input', function() {
+            servoAngleDisplay.innerHTML = `${this.value}&deg;`;
+        });
+        
+        // Use 'change' for servo to prevent flooding the broker while dragging
+        servoSlider.addEventListener('change', function() {
+            publishMessage(getTopics().cmd_servo, this.value);
+        });
+
+        // UI State Updates
+        function updateStatus(state) {
+            statusDot.className = 'status-dot';
+            
+            if (state === 'connected') {
+                statusDot.classList.add('status-connected');
+                statusText.textContent = 'Connected';
+                btnConnect.classList.add('hidden');
+                btnDisconnect.classList.remove('hidden');
+            } else if (state === 'disconnected') {
+                statusDot.classList.add('status-disconnected');
+                statusText.textContent = 'Disconnected';
+                btnConnect.classList.remove('hidden');
+                btnDisconnect.classList.add('hidden');
+                
+                // Disable controls
+                ledToggle.disabled = true;
+                relayToggle.disabled = true;
+                servoSlider.disabled = true;
+                
+                // Reset sensor display
+                tempValue.textContent = '--';
+                humValue.textContent = '--';
+                uptimeValue.textContent = '--';
+            } else if (state === 'connecting') {
+                statusDot.classList.add('status-connecting');
+                statusText.textContent = 'Connecting...';
+            }
+        }
+
+        // Button Listeners
+        btnConnect.addEventListener('click', connectMQTT);
+        btnDisconnect.addEventListener('click', disconnectMQTT);
+        
+        // Input change listener to update code snippet
+        document.getElementById('topic-prefix').addEventListener('input', updateCodeSnippet);
+
+        function updateCodeSnippet() {
+            const prefix = document.getElementById('topic-prefix').value;
+            const code = `
+#include <WiFi.h>
+#include <PubSubClient.h>
+
+// --- Config ---
+const char* ssid = "YOUR_WIFI_SSID";
+const char* password = "YOUR_WIFI_PASSWORD";
+const char* mqtt_server = "broker.hivemq.com";
+const int mqtt_port = 1883; // Standard MQTT port for ESP32
+
+// --- Topics ---
+const char* TOPIC_LED_CMD = "${prefix}cmd/led";
+const char* TOPIC_RELAY_CMD = "${prefix}cmd/relay";
+const char* TOPIC_SERVO_CMD = "${prefix}cmd/servo";
+const char* TOPIC_TEMP_STAT = "${prefix}sensor/temperature";
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(2, OUTPUT); // Built-in LED
+  
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
+  
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
+}
+
+void callback(char* topic, byte* payload, unsigned int length) {
+  String msg;
+  for (int i = 0; i < length; i++) msg += (char)payload[i];
+  
+  if (String(topic) == TOPIC_LED_CMD) {
+    digitalWrite(2, msg == "1" ? HIGH : LOW);
+  }
+}
+
+void reconnect() {
+  while (!client.connected()) {
+    if (client.connect("ESP32Client_12345")) {
+      client.subscribe(TOPIC_LED_CMD);
+      client.subscribe(TOPIC_RELAY_CMD);
+      client.subscribe(TOPIC_SERVO_CMD);
+    } else { delay(5000); }
+  }
+}
+
+void loop() {
+  if (!client.connected()) reconnect();
+  client.loop();
+  
+  // Publish dummy temp every 5s
+  static unsigned long lastMsg = 0;
+  if (millis() - lastMsg > 5000) {
+    lastMsg = millis();
+    float temp = 20.0 + random(0, 100)/10.0;
+    client.publish(TOPIC_TEMP_STAT, String(temp).c_str());
+  }
+}
+`;
+            document.getElementById('esp32-code-display').textContent = code.trim();
+        }
+
+        function copyCode() {
+            const code = document.getElementById('esp32-code-display').textContent;
+            // Use fallback method for iFrames/different environments
+            const textArea = document.createElement("textarea");
+            textArea.value = code;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                logMessage("ESP32 code copied to clipboard.");
+                
+                // Visual feedback on button
+                const btn = event.currentTarget;
+                const icon = btn.querySelector('i');
+                icon.className = 'fa-solid fa-check text-green-400';
+                setTimeout(() => { icon.className = 'fa-regular fa-copy'; }, 2000);
+                
+            } catch (err) {
+                console.error('Failed to copy', err);
+            }
+            document.body.removeChild(textArea);
+        }
+    </script>
+</body>
+</html>
